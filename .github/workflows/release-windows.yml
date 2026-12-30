@@ -8,6 +8,10 @@ on:
       - 'v*'
   workflow_dispatch:
 
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
@@ -40,6 +44,58 @@ jobs:
       - name: Build bundled Node.js sidecar (.exe)
         shell: pwsh
         run: .\scripts\build-sidecar.ps1
+
+      - name: Smoke test compiled Windows sidecar (.exe)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = Resolve-Path ".\src-tauri\binaries\vmg-sidecar-x86_64-pc-windows-msvc.exe"
+          $tmpDir = Join-Path $env:RUNNER_TEMP "vmg-sidecar-smoke"
+          if (Test-Path $tmpDir) { Remove-Item -Recurse -Force $tmpDir }
+          New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+
+          $requests = @(
+            '{"id":1,"cmd":"ping","payload":{}}',
+            '{"id":2,"cmd":"get_state","payload":{}}',
+            '{"id":3,"cmd":"add_host","payload":{"name":"SmokeHost","durationMinutes":15}}',
+            '{"id":4,"cmd":"start","payload":{}}'
+          ) -join "`n"
+
+          $output = "$requests`n" | & $exe --data-dir $tmpDir
+          if ($LASTEXITCODE -ne 0) {
+            throw "Sidecar .exe exited with code $LASTEXITCODE"
+          }
+
+          $lines = $output | Where-Object { $_.Trim() -ne "" }
+          if ($lines.Count -lt 4) {
+            throw "Expected 4 NDJSON responses, got $($lines.Count): $output"
+          }
+
+          foreach ($line in $lines) {
+            $obj = $line | ConvertFrom-Json
+            if (-not $obj.ok) {
+              throw "Sidecar RPC failed: $line"
+            }
+          }
+
+          $stateFile = Join-Path $tmpDir "state.json"
+          if (-not (Test-Path $stateFile)) {
+            throw "Expected persisted state.json at $stateFile"
+          }
+
+          $state = Get-Content $stateFile -Raw | ConvertFrom-Json
+          if ($state.hosts.Count -ne 5 -or $state.hosts[4].name -ne "SmokeHost" -or -not $state.running) {
+            throw "Unexpected persisted state: $($state | ConvertTo-Json -Compress)"
+          }
+
+          # Restart smoke check: verify state reloads from disk cleanly.
+          $reloadOut = ('{"id":5,"cmd":"get_state","payload":{}}' + "`n") | & $exe --data-dir $tmpDir
+          $reloadObj = ($reloadOut | Where-Object { $_.Trim() -ne "" } | Select-Object -First 1) | ConvertFrom-Json
+          if (-not $reloadObj.ok -or $reloadObj.data.state.hosts.Count -ne 5 -or -not $reloadObj.data.state.running) {
+            throw "Persistence reload check failed: $reloadOut"
+          }
+
+          Write-Host "PASS: Compiled sidecar .exe smoke test (RPC + atomic JSON persistence + reload)" -ForegroundColor Green
 
       - name: Build Tauri v2 Windows installers (NSIS & MSI)
         run: npm run build

@@ -962,7 +962,10 @@ function startStdioServer(argv = process.argv.slice(2)) {
   }, 5000);
   checkpointTimer.unref();
 
+  let shuttingDown = false;
   const handleShutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     clearInterval(checkpointTimer);
     try {
       reconcile(state, Date.now());
@@ -970,7 +973,9 @@ function startStdioServer(argv = process.argv.slice(2)) {
     } catch (_) {
       // ignore exit save error
     }
-    process.exit(0);
+    // Wait for buffered stdout responses to flush on Windows pipes before exiting.
+    process.stdout.write('', () => process.exit(0));
+    setTimeout(() => process.exit(0), 250).unref();
   };
 
   process.on('SIGINT', handleShutdown);
