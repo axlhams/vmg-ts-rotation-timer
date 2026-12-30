@@ -6,9 +6,16 @@
   "permissions": [
     "core:default",
     "core:window:allow-set-always-on-top",
+    "core:window:allow-is-always-on-top",
     "core:window:allow-set-title",
     "core:window:allow-start-dragging",
-    "core:window:allow-is-always-on-top",
+    "core:window:allow-unminimize",
+    "core:window:allow-show",
+    "core:window:allow-set-focus",
+    "core:window:allow-request-user-attention",
+    "core:window:allow-set-size",
+    "core:window:allow-set-decorations",
+    "core:window:allow-is-minimized",
     "notification:default",
     {
       "identifier": "shell:allow-spawn",

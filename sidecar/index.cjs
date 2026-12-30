@@ -6,12 +6,13 @@ const os = require('os');
 const crypto = require('crypto');
 const readline = require('readline');
 
-const APP_VERSION = '1.0.0';
-const STATE_VERSION = 1;
-const MAX_LOG_ENTRIES = 200;
+const APP_VERSION = '1.1.0';
+const STATE_VERSION = 2;
+const MAX_LOG_ENTRIES = 250;
 const MIN_DURATION_MINUTES = 0.1; // 6 seconds min (useful for testing)
 const MAX_DURATION_MINUTES = 1440; // 24 hours max
 const DEFAULT_HOST_NAMES = ['Rhea', 'Zoe', 'Luna', 'Freya'];
+const VALID_AUDIO_PRESETS = ['alarm', 'bell', 'beep', 'chime'];
 
 function makeId(prefix) {
   if (typeof crypto.randomUUID === 'function') {
@@ -46,17 +47,41 @@ function sanitizeName(name) {
   return name.trim().replace(/\s+/g, ' ').slice(0, 120);
 }
 
-function createHost(name, durationMinutes = null) {
+function sanitizeNote(note) {
+  if (typeof note !== 'string') return '';
+  return note.trim().replace(/\s+/g, ' ').slice(0, 80);
+}
+
+function createHost(name, durationMinutes = null, note = '') {
   return {
     id: makeId('h'),
     name: sanitizeName(name),
     durationMinutes: normalizeOverrideMinutes(durationMinutes),
+    note: sanitizeNote(note),
+    completedTurns: 0,
+  };
+}
+
+function createDefaultSettings() {
+  return {
+    alwaysOnTop: true,
+    autoRestoreOnRotate: true, // Auto-unminimize & show window on rotation
+    flashTaskbar: true, // Critical Windows taskbar flash on rotation
+    audioEnabled: true, // Loud studio alarm (1-click mute toggle in topbar)
+    audioPreset: 'alarm', // 'alarm' | 'bell' | 'beep' | 'chime'
+    audioVolume: 1.0, // 0.1..1.0
+    audioRepeat: 2, // 1..3 bursts
+    toastEnabled: false,
+    flashDurationSec: 5,
+    preWarningSec: 60, // 0 | 30 | 60
+    opacity: 1.0, // 0.55..1.0
+    borderless: false,
   };
 }
 
 function createDefaultState(now = Date.now()) {
   const defaultDurationMinutes = 25;
-  const hosts = DEFAULT_HOST_NAMES.map((name) => createHost(name, null));
+  const hosts = DEFAULT_HOST_NAMES.map((name) => createHost(name, null, ''));
   const initialMs = Math.round(defaultDurationMinutes * 60 * 1000);
 
   return {
@@ -69,12 +94,10 @@ function createDefaultState(now = Date.now()) {
     running: false,
     targetEndAt: null,
     lastUpdatedAt: now,
-    settings: {
-      alwaysOnTop: true,
-      audioEnabled: false, // Studio-safe: silent by default
-      toastEnabled: false, // Studio-safe: visual-only in-app alert by default
-      flashDurationSec: 4,
-    },
+    loopEnabled: true,
+    totalRotations: 0,
+    sessionStartedAt: now,
+    settings: createDefaultSettings(),
     rotationLog: [],
   };
 }
@@ -103,6 +126,31 @@ function appendLog(state, entry) {
   return record;
 }
 
+function sanitizeSettings(rawSettings) {
+  const defaults = createDefaultSettings();
+  const s = rawSettings && typeof rawSettings === 'object' ? rawSettings : {};
+  const flashRaw = Number(s.flashDurationSec);
+  const volRaw = Number(s.audioVolume);
+  const repeatRaw = Number(s.audioRepeat);
+  const preWarnRaw = Number(s.preWarningSec);
+  const opacityRaw = Number(s.opacity);
+
+  return {
+    alwaysOnTop: s.alwaysOnTop !== false,
+    autoRestoreOnRotate: s.autoRestoreOnRotate !== false,
+    flashTaskbar: s.flashTaskbar !== false,
+    audioEnabled: typeof s.audioEnabled === 'boolean' ? s.audioEnabled : defaults.audioEnabled,
+    audioPreset: VALID_AUDIO_PRESETS.includes(s.audioPreset) ? s.audioPreset : defaults.audioPreset,
+    audioVolume: Number.isFinite(volRaw) ? Math.max(0.1, Math.min(1.0, Math.round(volRaw * 100) / 100)) : defaults.audioVolume,
+    audioRepeat: Number.isFinite(repeatRaw) ? Math.max(1, Math.min(3, Math.round(repeatRaw))) : defaults.audioRepeat,
+    toastEnabled: s.toastEnabled === true,
+    flashDurationSec: Number.isFinite(flashRaw) ? Math.max(1, Math.min(15, Math.round(flashRaw))) : defaults.flashDurationSec,
+    preWarningSec: [0, 30, 60].includes(Math.round(preWarnRaw)) ? Math.round(preWarnRaw) : defaults.preWarningSec,
+    opacity: Number.isFinite(opacityRaw) ? Math.max(0.55, Math.min(1.0, Math.round(opacityRaw * 100) / 100)) : defaults.opacity,
+    borderless: s.borderless === true,
+  };
+}
+
 function sanitizeState(raw, now = Date.now()) {
   if (!raw || typeof raw !== 'object') {
     return createDefaultState(now);
@@ -115,19 +163,22 @@ function sanitizeState(raw, now = Date.now()) {
         .map((item) => {
           if (typeof item === 'string') {
             const clean = sanitizeName(item);
-            return clean ? createHost(clean, null) : null;
+            return clean ? createHost(clean, null, '') : null;
           }
           if (!item || typeof item !== 'object') return null;
           const clean = sanitizeName(item.name);
           if (!clean) return null;
+          const turns = Number(item.completedTurns);
           return {
             id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : makeId('h'),
             name: clean,
             durationMinutes: normalizeOverrideMinutes(item.durationMinutes),
+            note: sanitizeNote(item.note),
+            completedTurns: Number.isFinite(turns) && turns >= 0 ? Math.floor(turns) : 0,
           };
         })
         .filter(Boolean)
-    : DEFAULT_HOST_NAMES.map((name) => createHost(name, null));
+    : DEFAULT_HOST_NAMES.map((name) => createHost(name, null, ''));
 
   const activeIndex =
     hosts.length === 0
@@ -156,10 +207,6 @@ function sanitizeState(raw, now = Date.now()) {
     }
   }
 
-  const rawSettings = raw.settings && typeof raw.settings === 'object' ? raw.settings : {};
-  const flashRaw = Number(rawSettings.flashDurationSec);
-  const flashDurationSec = Number.isFinite(flashRaw) ? Math.max(1, Math.min(15, Math.round(flashRaw))) : 4;
-
   const rotationLog = Array.isArray(raw.rotationLog)
     ? raw.rotationLog
         .slice(0, MAX_LOG_ENTRIES)
@@ -174,6 +221,9 @@ function sanitizeState(raw, now = Date.now()) {
         }))
     : [];
 
+  const totalRotationsRaw = Number(raw.totalRotations);
+  const sessionStartRaw = Number(raw.sessionStartedAt);
+
   return {
     version: STATE_VERSION,
     hosts,
@@ -184,12 +234,10 @@ function sanitizeState(raw, now = Date.now()) {
     running,
     targetEndAt,
     lastUpdatedAt: Number.isFinite(Number(raw.lastUpdatedAt)) ? Number(raw.lastUpdatedAt) : now,
-    settings: {
-      alwaysOnTop: rawSettings.alwaysOnTop !== false,
-      audioEnabled: rawSettings.audioEnabled === true,
-      toastEnabled: rawSettings.toastEnabled === true,
-      flashDurationSec,
-    },
+    loopEnabled: raw.loopEnabled !== false,
+    totalRotations: Number.isFinite(totalRotationsRaw) && totalRotationsRaw >= 0 ? Math.floor(totalRotationsRaw) : 0,
+    sessionStartedAt: Number.isFinite(sessionStartRaw) && sessionStartRaw > 0 ? sessionStartRaw : now,
+    settings: sanitizeSettings(raw.settings),
     rotationLog,
   };
 }
@@ -227,7 +275,7 @@ function reconcile(state, now = Date.now()) {
     state.targetEndAt = now + Math.max(0, state.remainingMs);
   }
 
-  let delta = state.targetEndAt - now;
+  const delta = state.targetEndAt - now;
   if (delta > 0) {
     state.remainingMs = delta;
     state.remainingSeconds = Math.ceil(delta / 1000);
@@ -235,26 +283,58 @@ function reconcile(state, now = Date.now()) {
     return { state, transitions, changed: false };
   }
 
-  // One or more rotations elapsed since last tick / sleep.
   let rolloverAt = state.targetEndAt;
   let elapsedPast = now - rolloverAt;
   const hostCount = state.hosts.length;
+  const durationsMs = state.hosts.map((h) => getEffectiveDurationMs(state, h));
 
   // Complete the active host that just finished.
   const firstFrom = state.hosts[state.activeIndex];
+  firstFrom.completedTurns = (firstFrom.completedTurns || 0) + 1;
+  state.totalRotations = (state.totalRotations || 0) + 1;
+
+  // Single-pass mode: stop cleanly after last host finishes.
+  if (state.loopEnabled === false && state.activeIndex === hostCount - 1) {
+    state.running = false;
+    state.targetEndAt = null;
+    state.remainingMs = 0;
+    state.remainingSeconds = 0;
+    state.lastUpdatedAt = now;
+    appendLog(state, {
+      timestamp: rolloverAt,
+      type: 'complete',
+      fromHost: firstFrom.name,
+      toHost: null,
+      note: 'Putaran selesai (Single Pass)',
+    });
+    transitions.push({
+      type: 'complete',
+      timestamp: rolloverAt,
+      fromHost: firstFrom.name,
+      toHost: firstFrom.name,
+      nextHost: null,
+      skippedCycles: 0,
+      completed: true,
+    });
+    return { state, transitions, changed: true };
+  }
+
   const firstNextIdx = (state.activeIndex + 1) % hostCount;
   const firstTo = state.hosts[firstNextIdx];
   state.activeIndex = firstNextIdx;
 
   // Compute full cycle duration to skip arbitrarily long sleeps in O(N).
-  const durationsMs = state.hosts.map((h) => getEffectiveDurationMs(state, h));
   const fullCycleMs = durationsMs.reduce((sum, d) => sum + d, 0);
   let skippedCycles = 0;
 
-  if (fullCycleMs > 0 && elapsedPast >= fullCycleMs) {
+  if (state.loopEnabled !== false && fullCycleMs > 0 && elapsedPast >= fullCycleMs) {
     skippedCycles = Math.floor(elapsedPast / fullCycleMs);
     elapsedPast -= skippedCycles * fullCycleMs;
     rolloverAt += skippedCycles * fullCycleMs;
+    state.hosts.forEach((h) => {
+      h.completedTurns = (h.completedTurns || 0) + skippedCycles;
+    });
+    state.totalRotations += skippedCycles * hostCount;
   }
 
   if (skippedCycles > 0) {
@@ -263,7 +343,7 @@ function reconcile(state, now = Date.now()) {
       type: 'auto',
       fromHost: firstFrom.name,
       toHost: state.hosts[state.activeIndex].name,
-      note: `Sleep/background catch-up: +${skippedCycles} full cycle(s)`,
+      note: `Sleep catch-up: +${skippedCycles} full cycle(s)`,
     });
   } else {
     appendLog(state, {
@@ -275,15 +355,15 @@ function reconcile(state, now = Date.now()) {
     });
   }
 
-  let lastTransition = {
+  transitions.push({
     type: 'auto',
     timestamp: rolloverAt,
     fromHost: firstFrom.name,
     toHost: firstTo.name,
     nextHost: state.hosts[(state.activeIndex + 1) % hostCount].name,
     skippedCycles,
-  };
-  transitions.push(lastTransition);
+    completed: false,
+  });
 
   // Consume any remaining partial-cycle elapsed turns.
   let safety = 0;
@@ -298,8 +378,35 @@ function reconcile(state, now = Date.now()) {
     }
 
     const fromHost = state.hosts[state.activeIndex];
+    fromHost.completedTurns = (fromHost.completedTurns || 0) + 1;
+    state.totalRotations += 1;
     elapsedPast -= curDurMs;
     rolloverAt += curDurMs;
+
+    if (state.loopEnabled === false && state.activeIndex === hostCount - 1) {
+      state.running = false;
+      state.targetEndAt = null;
+      state.remainingMs = 0;
+      state.remainingSeconds = 0;
+      appendLog(state, {
+        timestamp: rolloverAt,
+        type: 'complete',
+        fromHost: fromHost.name,
+        toHost: null,
+        note: 'Putaran selesai (Single Pass)',
+      });
+      transitions.push({
+        type: 'complete',
+        timestamp: rolloverAt,
+        fromHost: fromHost.name,
+        toHost: fromHost.name,
+        nextHost: null,
+        skippedCycles: 0,
+        completed: true,
+      });
+      break;
+    }
+
     state.activeIndex = (state.activeIndex + 1) % hostCount;
     const toHost = state.hosts[state.activeIndex];
     const nextHost = state.hosts[(state.activeIndex + 1) % hostCount];
@@ -312,15 +419,15 @@ function reconcile(state, now = Date.now()) {
       note: 'Auto-rotation (catch-up)',
     });
 
-    lastTransition = {
+    transitions.push({
       type: 'auto',
       timestamp: rolloverAt,
       fromHost: fromHost.name,
       toHost: toHost.name,
       nextHost: nextHost.name,
       skippedCycles: 0,
-    };
-    transitions.push(lastTransition);
+      completed: false,
+    });
   }
 
   state.lastUpdatedAt = now;
@@ -334,6 +441,7 @@ function getActiveHost(state) {
 
 function getNextHost(state) {
   if (state.hosts.length === 0) return null;
+  if (state.loopEnabled === false && state.activeIndex === state.hosts.length - 1) return null;
   return state.hosts[(state.activeIndex + 1) % state.hosts.length];
 }
 
@@ -345,6 +453,10 @@ function switchToIndex(state, targetIndex, type, now, note = '') {
 
   const normalized = ((targetIndex % state.hosts.length) + state.hosts.length) % state.hosts.length;
   const fromHost = getActiveHost(state);
+  if (type === 'skip' && fromHost) {
+    fromHost.completedTurns = (fromHost.completedTurns || 0) + 1;
+    state.totalRotations = (state.totalRotations || 0) + 1;
+  }
   state.activeIndex = normalized;
   const toHost = getActiveHost(state);
   const nextHost = getNextHost(state);
@@ -374,6 +486,7 @@ function switchToIndex(state, targetIndex, type, now, note = '') {
     toHost: toHost ? toHost.name : null,
     nextHost: nextHost ? nextHost.name : null,
     skippedCycles: 0,
+    completed: false,
   });
 
   return transitions;
@@ -529,6 +642,29 @@ function applyCommand(state, cmd, payload = {}, now = Date.now()) {
       break;
     }
 
+    case 'set_loop_mode': {
+      state.loopEnabled = Boolean(payload.loopEnabled);
+      state.lastUpdatedAt = now;
+      dirty = true;
+      break;
+    }
+
+    case 'reset_stats': {
+      state.hosts.forEach((h) => {
+        h.completedTurns = 0;
+      });
+      state.totalRotations = 0;
+      state.sessionStartedAt = now;
+      state.lastUpdatedAt = now;
+      appendLog(state, {
+        timestamp: now,
+        type: 'reset',
+        note: 'Reset statistik shift',
+      });
+      dirty = true;
+      break;
+    }
+
     case 'set_default_duration': {
       const nextDefault = clampDurationMinutes(payload.minutes, null);
       if (nextDefault === null) {
@@ -551,13 +687,41 @@ function applyCommand(state, cmd, payload = {}, now = Date.now()) {
       break;
     }
 
+    case 'apply_duration_all': {
+      const nextDefault = clampDurationMinutes(payload.minutes, null);
+      if (nextDefault === null) {
+        throw new Error(`Duration must be between ${MIN_DURATION_MINUTES} and ${MAX_DURATION_MINUTES} minutes.`);
+      }
+      state.defaultDurationMinutes = nextDefault;
+      state.hosts.forEach((h) => {
+        h.durationMinutes = null;
+      });
+      if (state.hosts.length > 0) {
+        const durMs = getEffectiveDurationMs(state, getActiveHost(state));
+        state.remainingMs = durMs;
+        state.remainingSeconds = Math.ceil(durMs / 1000);
+        if (state.running) {
+          state.targetEndAt = now + durMs;
+        }
+      }
+      appendLog(state, {
+        timestamp: now,
+        type: 'adjust',
+        note: `Semua host diset ${nextDefault}m`,
+      });
+      state.lastUpdatedAt = now;
+      dirty = true;
+      break;
+    }
+
     case 'add_host': {
       const name = sanitizeName(payload.name);
       if (!name) {
         throw new Error('Host name cannot be empty.');
       }
       const durationMinutes = normalizeOverrideMinutes(payload.durationMinutes);
-      const host = createHost(name, durationMinutes);
+      const note = sanitizeNote(payload.note);
+      const host = createHost(name, durationMinutes, note);
       const wasEmpty = state.hosts.length === 0;
       state.hosts.push(host);
       if (wasEmpty) {
@@ -593,6 +757,9 @@ function applyCommand(state, cmd, payload = {}, now = Date.now()) {
           state.remainingMs = durMs;
           state.remainingSeconds = Math.ceil(durMs / 1000);
         }
+      }
+      if (payload.note !== undefined) {
+        host.note = sanitizeNote(payload.note);
       }
       state.lastUpdatedAt = now;
       dirty = true;
@@ -662,12 +829,12 @@ function applyCommand(state, cmd, payload = {}, now = Date.now()) {
         .map((item) => {
           if (typeof item === 'string') {
             const clean = sanitizeName(item);
-            return clean ? createHost(clean, null) : null;
+            return clean ? createHost(clean, null, '') : null;
           }
           if (!item || typeof item !== 'object') return null;
           const clean = sanitizeName(item.name);
           if (!clean) return null;
-          return createHost(clean, item.durationMinutes);
+          return createHost(clean, item.durationMinutes, item.note || '');
         })
         .filter(Boolean);
 
@@ -731,6 +898,9 @@ function applyCommand(state, cmd, payload = {}, now = Date.now()) {
       state.remainingSeconds = defaults.remainingSeconds;
       state.running = false;
       state.targetEndAt = null;
+      state.loopEnabled = true;
+      state.totalRotations = 0;
+      state.sessionStartedAt = now;
       state.settings = defaults.settings;
       state.lastUpdatedAt = now;
       appendLog(state, {
@@ -743,21 +913,7 @@ function applyCommand(state, cmd, payload = {}, now = Date.now()) {
     }
 
     case 'update_settings': {
-      if (typeof payload.alwaysOnTop === 'boolean') {
-        state.settings.alwaysOnTop = payload.alwaysOnTop;
-      }
-      if (typeof payload.audioEnabled === 'boolean') {
-        state.settings.audioEnabled = payload.audioEnabled;
-      }
-      if (typeof payload.toastEnabled === 'boolean') {
-        state.settings.toastEnabled = payload.toastEnabled;
-      }
-      if (payload.flashDurationSec !== undefined) {
-        const val = Number(payload.flashDurationSec);
-        if (Number.isFinite(val)) {
-          state.settings.flashDurationSec = Math.max(1, Math.min(15, Math.round(val)));
-        }
-      }
+      state.settings = sanitizeSettings({ ...state.settings, ...payload });
       state.lastUpdatedAt = now;
       dirty = true;
       break;
@@ -813,7 +969,6 @@ function loadState(dataFile, now = Date.now()) {
     const sanitized = sanitizeState(parsed, now);
     return { state: sanitized, recovered: false };
   } catch (err) {
-    // Preserve corrupt file for inspection and recover cleanly.
     const backupFile = `${dataFile}.corrupt-${now}.json`;
     try {
       fs.copyFileSync(dataFile, backupFile);
@@ -852,7 +1007,6 @@ function saveStateAtomic(dataFile, state) {
       return;
     } catch (err) {
       lastErr = err;
-      // On Windows, antivirus/indexers can briefly lock the target file.
       if (attempt < 3 && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')) {
         const waitUntil = Date.now() + 25 * (attempt + 1);
         while (Date.now() < waitUntil) {
@@ -878,9 +1032,8 @@ function startStdioServer(argv = process.argv.slice(2)) {
   const dataFile = path.join(dataDir, 'state.json');
 
   const loaded = loadState(dataFile, Date.now());
-  let state = loaded.state;
+  const state = loaded.state;
 
-  // Reconcile immediately in case the timer was running when the app closed.
   const startupRec = reconcile(state, Date.now());
   if (startupRec.changed) {
     saveStateAtomic(dataFile, state);
@@ -947,7 +1100,6 @@ function startStdioServer(argv = process.argv.slice(2)) {
     }
   });
 
-  // Periodic checkpoint while running so remainingSeconds stays fresh even if killed abruptly.
   const checkpointTimer = setInterval(() => {
     try {
       if (!state.running) return;
@@ -973,7 +1125,6 @@ function startStdioServer(argv = process.argv.slice(2)) {
     } catch (_) {
       // ignore exit save error
     }
-    // Wait for buffered stdout responses to flush on Windows pipes before exiting.
     process.stdout.write('', () => process.exit(0));
     setTimeout(() => process.exit(0), 250).unref();
   };

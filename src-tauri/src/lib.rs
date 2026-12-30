@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Duration;
-use tauri::{AppHandle, Manager, RunEvent, State};
+use tauri::{AppHandle, LogicalSize, Manager, RunEvent, State, UserAttentionType, WebviewWindow};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
@@ -275,6 +275,46 @@ fn sidecar_info(state: State<'_, SidecarState>) -> SidecarInfo {
     }
 }
 
+/// Restores the window from minimized/hidden state, flashes the Windows taskbar,
+/// optionally focuses it, and re-asserts always-on-top.
+#[tauri::command]
+fn reveal_window(
+    window: WebviewWindow,
+    auto_restore: Option<bool>,
+    flash_taskbar: Option<bool>,
+    always_on_top: Option<bool>,
+) -> Result<(), String> {
+    if auto_restore.unwrap_or(true) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        if let Some(pin) = always_on_top {
+            let _ = window.set_always_on_top(pin);
+        }
+        let _ = window.set_focus();
+    }
+    if flash_taskbar.unwrap_or(true) {
+        let _ = window.request_user_attention(Some(UserAttentionType::Critical));
+    }
+    Ok(())
+}
+
+/// Resizes window cleanly between Mini HUD and Full panel using logical pixels.
+#[tauri::command]
+fn set_window_logical_size(window: WebviewWindow, width: f64, height: f64) -> Result<(), String> {
+    let safe_w = width.clamp(156.0, 1400.0);
+    let safe_h = height.clamp(72.0, 1200.0);
+    window
+        .set_size(LogicalSize::new(safe_w, safe_h))
+        .map_err(|e| format!("Failed to resize window: {e}"))
+}
+
+#[tauri::command]
+fn set_window_decorations(window: WebviewWindow, enabled: bool) -> Result<(), String> {
+    window
+        .set_decorations(enabled)
+        .map_err(|e| format!("Failed to update window decorations: {e}"))
+}
+
 #[tauri::command]
 async fn sidecar_call(
     state: State<'_, SidecarState>,
@@ -348,7 +388,13 @@ pub fn run() {
             start_sidecar(handle, &state);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![sidecar_call, sidecar_info])
+        .invoke_handler(tauri::generate_handler![
+            sidecar_call,
+            sidecar_info,
+            reveal_window,
+            set_window_logical_size,
+            set_window_decorations
+        ])
         .build(tauri::generate_context!())
         .expect("error while building VMG TS Rotation Timer");
 

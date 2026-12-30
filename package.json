@@ -1,6 +1,6 @@
 {
   "name": "vmg-ts-rotation-timer",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "VMG TS Rotation Timer - Lightweight Windows round-robin host timer built with Tauri v2 + Node.js sidecar",
   "scripts": {

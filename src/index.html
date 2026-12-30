@@ -10,33 +10,54 @@
   <div id="appShell" class="app-shell">
     <!-- Top bar -->
     <header class="topbar">
-      <div id="dragRegion" class="brand" title="Geser widget">
-        <span id="statusDot" class="status-dot"></span>
-        <span class="brand-title">VMG TS Timer</span>
+      <div id="dragRegion" class="brand" title="Geser widget" role="presentation">
+        <span id="statusDot" class="status-dot" aria-hidden="true"></span>
+        <span class="brand-title">VMG TS</span>
       </div>
       <div class="topbar-actions">
-        <button id="pinBtn" class="icon-btn active" type="button" title="Always on Top">
+        <button id="soundQuickBtn" class="icon-btn sound-on" type="button" title="Toggle Suara Alarm Kencang (Alt+S)" aria-label="Toggle suara alarm">
+          <span id="soundQuickIcon">SFX</span>
+        </button>
+        <button id="miniBtn" class="icon-btn" type="button" title="Mini HUD — Hanya Nama & Timer (Alt+M)" aria-label="Mode mini">
+          <span>Mini</span>
+        </button>
+        <button id="pinBtn" class="icon-btn active" type="button" title="Always on Top (Alt+P)" aria-label="Always on top">
           <span id="pinLabel">PIN</span>
         </button>
-        <button id="drawerBtn" class="icon-btn" type="button" title="Kelola Queue & Pengaturan">
+        <button id="drawerBtn" class="icon-btn" type="button" title="Kelola Queue & Pengaturan" aria-label="Buka panel queue">
           <span>Queue</span>
           <span id="hostCountBadge" class="badge-count">4</span>
         </button>
       </div>
     </header>
 
-    <!-- Studio-safe visual-only alert banner -->
-    <div id="alertBanner" class="alert-banner hidden"></div>
+    <!-- Visual alert banner -->
+    <div id="alertBanner" class="alert-banner hidden" role="status" aria-live="assertive"></div>
 
-    <!-- Hero timer display -->
-    <main class="hero">
+    <!-- Hero timer display (becomes pure Name + Timer HUD when resized small) -->
+    <main id="heroArea" class="hero">
+      <!-- Hover-only micro controls in Mini HUD mode -->
+      <div class="mini-hover-controls" aria-label="Kontrol mini">
+        <button id="miniPrevBtn" class="mini-pill-btn" type="button" title="Prev Host" aria-label="Host sebelumnya">◀</button>
+        <button id="miniToggleBtn" class="mini-pill-btn" type="button" title="Start / Pause" aria-label="Start atau pause">⏯</button>
+        <button id="miniNextBtn" class="mini-pill-btn" type="button" title="Next Host" aria-label="Host berikutnya">▶</button>
+        <button id="miniExpandBtn" class="mini-pill-btn" type="button" title="Kembali ukuran penuh (Alt+M)" aria-label="Perbesar window">⤢</button>
+      </div>
+
       <div class="hero-meta">
-        <span id="nowBadge" class="now-pill">NOW</span>
+        <div class="now-group">
+          <span id="nowBadge" class="now-pill">NOW</span>
+          <span id="loopBadge" class="loop-pill" title="Mode putaran">LOOP</span>
+        </div>
         <span id="heroPos" class="hero-pos">1 / 4</span>
       </div>
 
-      <div id="activeHostName" class="host-now">Rhea</div>
-      <div id="countdownDisplay" class="countdown paused">25:00</div>
+      <div class="host-now-wrap">
+        <div id="activeHostName" class="host-now">Rhea</div>
+        <div id="activeHostNote" class="host-note hidden"></div>
+      </div>
+
+      <div id="countdownDisplay" class="countdown paused" title="Double-click untuk toggle Mini HUD">25:00</div>
 
       <div class="progress-track">
         <div id="progressFill" class="progress-fill"></div>
@@ -45,48 +66,57 @@
       <div class="next-row">
         <span class="next-label">NEXT</span>
         <span id="nextHostName" class="next-name">Zoe</span>
+        <span id="etaEndTag" class="eta-tag" title="Estimasi selesai host aktif">-</span>
         <span id="durationTag" class="duration-tag">25m</span>
       </div>
     </main>
 
     <!-- Primary controls -->
-    <section class="controls">
+    <section class="controls" aria-label="Kontrol timer">
       <button id="toggleBtn" class="btn btn-primary" type="button" title="Start / Pause / Resume (Spasi)">
         Start
       </button>
       <div class="btn-row">
         <button id="prevBtn" class="btn btn-sm btn-ghost" type="button" title="Host sebelumnya (Alt+Left)">Prev</button>
         <button id="nextBtn" class="btn btn-sm btn-ghost" type="button" title="Skip ke host berikutnya (Alt+Right)">Next</button>
+        <button id="minus1Btn" class="btn btn-sm btn-ghost" type="button" title="Kurangi 1 menit (Alt+-)">-1m</button>
+        <button id="plus1Btn" class="btn btn-sm btn-ghost" type="button" title="Tambah 1 menit">+1m</button>
         <button id="plus5Btn" class="btn btn-sm btn-ghost" type="button" title="Tambah 5 menit (Alt++)">+5m</button>
         <button id="resetBtn" class="btn btn-sm btn-ghost" type="button" title="Reset waktu host aktif (Alt+R)">Reset</button>
       </div>
     </section>
 
-    <!-- Collapsible Queue / Log / Settings drawer -->
-    <section id="drawer" class="drawer hidden">
-      <nav class="tabs">
-        <button class="tab-btn active" type="button" data-tab="hosts">Host</button>
-        <button class="tab-btn" type="button" data-tab="log">Log</button>
-        <button class="tab-btn" type="button" data-tab="settings">Set</button>
+    <!-- Collapsible Drawer -->
+    <section id="drawer" class="drawer hidden" aria-label="Panel manajemen">
+      <nav class="tabs" role="tablist">
+        <button class="tab-btn active" type="button" data-tab="hosts" role="tab">Host</button>
+        <button class="tab-btn" type="button" data-tab="log" role="tab">Log</button>
+        <button class="tab-btn" type="button" data-tab="settings" role="tab">Set</button>
       </nav>
 
       <!-- Tab: Hosts -->
       <div id="tab-hosts" class="tab-panel">
         <form id="addHostForm" class="add-form">
-          <input id="addHostName" class="input" type="text" placeholder="Tambah nama host..." maxlength="120" />
-          <input id="addHostMin" class="input" type="number" step="any" min="0.1" max="1440" placeholder="Min" title="Durasi khusus menit (kosong = global)" />
-          <button class="btn btn-sm" type="submit">+</button>
+          <input id="addHostName" class="input" type="text" placeholder="Nama host..." maxlength="120" aria-label="Nama host baru" />
+          <input id="addHostMin" class="input" type="number" step="any" min="0.1" max="1440" placeholder="Min" title="Durasi khusus menit (kosong = global)" aria-label="Durasi khusus menit" />
+          <input id="addHostNote" class="input" type="text" placeholder="Catatan" maxlength="80" title="Catatan opsional (mis: PK Slot)" aria-label="Catatan host" />
+          <button class="btn btn-sm" type="submit" aria-label="Tambah host">+</button>
         </form>
 
+        <div class="stats-strip">
+          <span id="cycleStatsText">Total putaran: 1j 40m</span>
+          <span id="rotationStatsText">Rotasi: 0x</span>
+        </div>
+
         <div id="searchRow" class="search-row hidden">
-          <input id="searchHostInput" class="input" type="search" placeholder="Cari host (4 / 20 / 100+)..." />
+          <input id="searchHostInput" class="input" type="search" placeholder="Cari host (4 / 20 / 100+)..." aria-label="Cari host" />
         </div>
 
         <div id="hostList" class="host-list"></div>
 
         <!-- Inline Import panel -->
         <div id="importBox" class="import-box hidden">
-          <textarea id="importText" placeholder="Satu host per baris (contoh:&#10;Rhea&#10;Zoe | 15&#10;atau paste JSON array)"></textarea>
+          <textarea id="importText" placeholder="Format per baris:&#10;Rhea&#10;Zoe | 15 | PK Slot&#10;atau paste JSON array"></textarea>
           <div class="import-actions">
             <label class="btn btn-ghost" style="cursor:pointer;">
               Pilih File
@@ -112,7 +142,8 @@
       <div id="tab-log" class="tab-panel hidden">
         <div id="logList" class="log-list"></div>
         <div class="queue-toolbar">
-          <button id="resetFirstBtn" class="btn btn-ghost" type="button">Reset ke #1</button>
+          <button id="resetFirstBtn" class="btn btn-ghost" type="button">Reset #1</button>
+          <button id="resetStatsBtn" class="btn btn-ghost" type="button">Reset Stats</button>
           <button id="clearLogBtn" class="btn btn-danger" type="button">Hapus Log</button>
         </div>
       </div>
@@ -121,37 +152,104 @@
       <div id="tab-settings" class="tab-panel hidden">
         <div class="settings-scroll">
           <div class="setting-group">
+            <span class="setting-title">Durasi & Loop</span>
             <div class="setting-row">
               <label for="defaultDurationInput">Durasi global (menit)</label>
               <div class="setting-inline">
                 <input id="defaultDurationInput" class="input" type="number" step="any" min="0.1" max="1440" value="25" />
                 <button id="saveDurationBtn" class="btn btn-sm" type="button">Set</button>
+                <button id="applyAllDurationBtn" class="btn btn-sm btn-ghost" type="button" title="Hapus semua override & terapkan ke seluruh host">Semua</button>
               </div>
             </div>
             <label class="toggle">
               <input id="applyCurrentCheck" type="checkbox" checked />
               <span>Terapkan ke host aktif (jika tanpa override)</span>
             </label>
+            <label class="toggle">
+              <input id="loopEnabledToggle" type="checkbox" checked />
+              <span>Infinite loop (OFF = berhenti di host terakhir)</span>
+            </label>
           </div>
 
           <div class="setting-group">
+            <span class="setting-title">Suara Alarm Kencang</span>
+            <label class="toggle">
+              <input id="audioToggle" type="checkbox" checked />
+              <span>Aktifkan bunyi saat timer habis</span>
+            </label>
+            <div class="setting-row">
+              <label for="audioPresetSelect">Jenis suara</label>
+              <div class="setting-inline">
+                <select id="audioPresetSelect" class="select">
+                  <option value="alarm">Alarm Kencang</option>
+                  <option value="bell">Bright Bell</option>
+                  <option value="beep">Triple Beep</option>
+                  <option value="chime">Chime Jernih</option>
+                </select>
+                <button id="testSoundBtn" class="btn btn-sm btn-ghost" type="button">Tes</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="audioVolumeRange">Volume</label>
+              <div class="range-wrap">
+                <input id="audioVolumeRange" type="range" min="10" max="100" step="5" value="100" />
+                <span id="audioVolumeVal" class="range-val">100%</span>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="audioRepeatSelect">Ulang bunyi</label>
+              <div class="setting-inline">
+                <select id="audioRepeatSelect" class="select" style="width:78px;">
+                  <option value="1">1x</option>
+                  <option value="2" selected>2x</option>
+                  <option value="3">3x</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <span class="setting-title">Window & Alert Otomatis</span>
+            <label class="toggle">
+              <input id="autoRestoreToggle" type="checkbox" checked />
+              <span>Auto-munculkan window saat rotasi (unminimize)</span>
+            </label>
+            <label class="toggle">
+              <input id="flashTaskbarToggle" type="checkbox" checked />
+              <span>Flash ikon taskbar Windows saat rotasi</span>
+            </label>
             <label class="toggle">
               <input id="alwaysOnTopToggle" type="checkbox" checked />
               <span>Always on Top (pin pojok layar)</span>
             </label>
             <label class="toggle">
-              <input id="audioToggle" type="checkbox" />
-              <span>Bunyi chime opsional (default OFF — studio-safe)</span>
+              <input id="borderlessToggle" type="checkbox" />
+              <span>Borderless frame (untuk HUD melayang)</span>
             </label>
             <label class="toggle">
               <input id="toastToggle" type="checkbox" />
               <span>Notifikasi Windows Toast opsional</span>
             </label>
             <div class="setting-row">
-              <label for="flashSecInput">Durasi flash visual (detik)</label>
+              <label for="preWarningSelect">Peringatan sebelum habis</label>
+              <select id="preWarningSelect" class="select" style="width:94px;">
+                <option value="0">Off</option>
+                <option value="30">30 detik</option>
+                <option value="60" selected>60 detik</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <label for="flashSecInput">Durasi flash visual (dtk)</label>
               <div class="setting-inline">
-                <input id="flashSecInput" class="input" type="number" min="1" max="15" step="1" value="4" />
+                <input id="flashSecInput" class="input" type="number" min="1" max="15" step="1" value="5" />
                 <button id="testAlertBtn" class="btn btn-sm btn-ghost" type="button">Tes Alert</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label for="opacityRange">Transparansi HUD</label>
+              <div class="range-wrap">
+                <input id="opacityRange" type="range" min="55" max="100" step="5" value="100" />
+                <span id="opacityVal" class="range-val">100%</span>
               </div>
             </div>
           </div>
@@ -171,7 +269,7 @@
     <!-- Footer status bar -->
     <footer class="footer">
       <span id="footerStatus" class="footer-msg">Memuat state...</span>
-      <span id="footerSaved">v1.0</span>
+      <span id="footerSaved">v1.1</span>
     </footer>
   </div>
 

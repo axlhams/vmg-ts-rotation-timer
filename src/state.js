@@ -1,4 +1,4 @@
-// Pure helpers shared by the UI (formatting, import/export parsing, and wall-clock preview).
+// Pure helpers shared by the UI (formatting, ETA schedules, import/export parsing, and wall-clock math).
 
 export const DEFAULT_HOST_NAMES = ['Rhea', 'Zoe', 'Luna', 'Freya'];
 
@@ -20,10 +20,25 @@ export function formatClockTime(timestamp) {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+export function formatShortClock(timestamp) {
+  const d = new Date(Number(timestamp) || Date.now());
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export function formatMinutesLabel(minutes) {
   const num = Number(minutes);
   if (!Number.isFinite(num) || num <= 0) return '';
   return Number.isInteger(num) ? `${num}m` : `${Math.round(num * 100) / 100}m`;
+}
+
+export function formatDurationSummary(totalMs) {
+  const mins = Math.max(0, Math.round(totalMs / 60000));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h > 0 && m > 0) return `${h}j ${m}m`;
+  if (h > 0) return `${h}j`;
+  return `${m}m`;
 }
 
 export function getEffectiveDurationMs(state, host) {
@@ -44,11 +59,39 @@ export function computeLiveRemainingMs(state, now = Date.now(), clockOffsetMs = 
 }
 
 /**
+ * Computes estimated start/end wall-clock timestamps for every host in queue order
+ * starting from the currently active host.
+ */
+export function computeScheduleEtas(state, remainingMs, now = Date.now()) {
+  const map = new Map();
+  if (!state || !Array.isArray(state.hosts) || state.hosts.length === 0) {
+    return { map, totalCycleMs: 0 };
+  }
+
+  const count = state.hosts.length;
+  let totalCycleMs = 0;
+  for (let i = 0; i < count; i += 1) {
+    totalCycleMs += getEffectiveDurationMs(state, state.hosts[i]);
+  }
+
+  let cursor = now;
+  for (let offset = 0; offset < count; offset += 1) {
+    const idx = (state.activeIndex + offset) % count;
+    const host = state.hosts[idx];
+    const dur = offset === 0 ? Math.max(0, remainingMs) : getEffectiveDurationMs(state, host);
+    const startAt = cursor;
+    const endAt = cursor + dur;
+    map.set(host.id, { startAt, endAt, offset });
+    cursor = endAt;
+  }
+  return { map, totalCycleMs };
+}
+
+/**
  * Parses imported host text in either:
- * - JSON array of strings (`["Rhea", "Zoe"]`)
- * - JSON array of objects (`[{ "name": "Rhea", "durationMinutes": 20 }]`)
- * - JSON object with `.hosts` array (`{ "hosts": [...] }`)
- * - Plain text one host per line (supports optional `Name, 15` or `Name | 15`)
+ * - JSON array of strings or objects (`{ name, durationMinutes?, note? }`)
+ * - JSON object with `.hosts` array
+ * - Plain text one host per line (`Name`, `Name | 15`, or `Name | 15 | Shift malam`)
  */
 export function parseHostImportText(rawText) {
   const text = String(rawText || '').trim();
@@ -67,7 +110,7 @@ export function parseHostImportText(rawText) {
           .map((item) => {
             if (typeof item === 'string') {
               const name = item.trim();
-              return name ? { name, durationMinutes: null } : null;
+              return name ? { name, durationMinutes: null, note: '' } : null;
             }
             if (item && typeof item === 'object' && typeof item.name === 'string') {
               const name = item.name.trim();
@@ -76,6 +119,7 @@ export function parseHostImportText(rawText) {
               return {
                 name,
                 durationMinutes: Number.isFinite(d) && d > 0 ? d : null,
+                note: typeof item.note === 'string' ? item.note.trim().slice(0, 80) : '',
               };
             }
             return null;
@@ -83,7 +127,7 @@ export function parseHostImportText(rawText) {
           .filter(Boolean);
       }
     } catch (_) {
-      // Fall through to line-by-line parser if JSON parse fails.
+      // Fall through to line parser.
     }
   }
 
@@ -92,18 +136,24 @@ export function parseHostImportText(rawText) {
     .map((line) => line.trim())
     .filter((line) => line && !line.startsWith('#'))
     .map((line) => {
-      // Optional inline duration syntax: "Rhea | 20" or "Rhea, 20"
       const parts = line.split(/[|,]/);
       const name = (parts[0] || '').trim();
       if (!name) return null;
       let durationMinutes = null;
+      let note = '';
       if (parts.length > 1) {
-        const parsedNum = Number(String(parts[1]).replace(/m(in)?$/i, '').trim());
-        if (Number.isFinite(parsedNum) && parsedNum > 0) {
+        const rawDur = String(parts[1]).replace(/m(in)?$/i, '').trim();
+        const parsedNum = Number(rawDur);
+        if (rawDur !== '' && Number.isFinite(parsedNum) && parsedNum > 0) {
           durationMinutes = parsedNum;
+        } else if (parts.length === 2) {
+          note = rawDur.slice(0, 80);
         }
       }
-      return { name, durationMinutes };
+      if (parts.length > 2) {
+        note = parts.slice(2).join(' ').trim().slice(0, 80);
+      }
+      return { name, durationMinutes, note };
     })
     .filter(Boolean);
 }
@@ -113,9 +163,13 @@ export function exportHostsAsJson(state) {
     {
       exportedAt: new Date().toISOString(),
       defaultDurationMinutes: state.defaultDurationMinutes,
+      loopEnabled: state.loopEnabled !== false,
+      totalRotations: state.totalRotations || 0,
       hosts: state.hosts.map((h) => ({
         name: h.name,
         durationMinutes: h.durationMinutes,
+        note: h.note || '',
+        completedTurns: h.completedTurns || 0,
       })),
     },
     null,
@@ -125,7 +179,15 @@ export function exportHostsAsJson(state) {
 
 export function exportHostsAsTxt(state) {
   return state.hosts
-    .map((h) => (h.durationMinutes != null ? `${h.name} | ${h.durationMinutes}` : h.name))
+    .map((h) => {
+      const parts = [h.name];
+      if (h.durationMinutes != null) parts.push(String(h.durationMinutes));
+      if (h.note) {
+        if (parts.length === 1) parts.push('');
+        parts.push(h.note);
+      }
+      return parts.join(' | ');
+    })
     .join('\n');
 }
 
@@ -134,16 +196,20 @@ export function buildWindowTitle(state, remainingMs) {
     return 'VMG TS Rotation Timer';
   }
   const active = state.hosts[state.activeIndex] || state.hosts[0];
-  const next = state.hosts[(state.activeIndex + 1) % state.hosts.length];
+  const isLastSinglePass = state.loopEnabled === false && state.activeIndex === state.hosts.length - 1;
+  const next = isLastSinglePass ? null : state.hosts[(state.activeIndex + 1) % state.hosts.length];
   const clock = formatCountdown(Math.ceil(remainingMs / 1000));
   const prefix = state.running ? `[${clock}]` : `[PAUSED ${clock}]`;
-  return `${prefix} NOW: ${active.name} → NEXT: ${next.name} | VMG TS`;
+  const nextText = next ? ` → ${next.name}` : ' (END)';
+  return `${prefix} ${active.name}${nextText} | VMG TS`;
 }
 
 export function logBadgeLabel(type) {
   switch (type) {
     case 'auto':
       return 'AUTO';
+    case 'complete':
+      return 'DONE';
     case 'skip':
       return 'SKIP';
     case 'prev':
