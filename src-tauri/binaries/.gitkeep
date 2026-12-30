@@ -1,0 +1,4 @@
+# Placeholder directory for compiled Tauri externalBin sidecar.
+# On Windows, run `npm run build:sidecar` (or `.\scripts\build-sidecar.ps1`)
+# to generate:
+#   vmg-sidecar-x86_64-pc-windows-msvc.exe

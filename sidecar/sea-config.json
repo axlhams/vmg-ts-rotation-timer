@@ -1,0 +1,5 @@
+{
+  "main": "sidecar/index.cjs",
+  "output": "sidecar/sea-prep.blob",
+  "disableExperimentalSEAWarning": true
+}

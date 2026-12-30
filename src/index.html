@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VMG TS Rotation Timer</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="appShell" class="app-shell">
+    <!-- Top bar -->
+    <header class="topbar">
+      <div id="dragRegion" class="brand" title="Geser widget">
+        <span id="statusDot" class="status-dot"></span>
+        <span class="brand-title">VMG TS Timer</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="pinBtn" class="icon-btn active" type="button" title="Always on Top">
+          <span id="pinLabel">PIN</span>
+        </button>
+        <button id="drawerBtn" class="icon-btn" type="button" title="Kelola Queue & Pengaturan">
+          <span>Queue</span>
+          <span id="hostCountBadge" class="badge-count">4</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Studio-safe visual-only alert banner -->
+    <div id="alertBanner" class="alert-banner hidden"></div>
+
+    <!-- Hero timer display -->
+    <main class="hero">
+      <div class="hero-meta">
+        <span id="nowBadge" class="now-pill">NOW</span>
+        <span id="heroPos" class="hero-pos">1 / 4</span>
+      </div>
+
+      <div id="activeHostName" class="host-now">Rhea</div>
+      <div id="countdownDisplay" class="countdown paused">25:00</div>
+
+      <div class="progress-track">
+        <div id="progressFill" class="progress-fill"></div>
+      </div>
+
+      <div class="next-row">
+        <span class="next-label">NEXT</span>
+        <span id="nextHostName" class="next-name">Zoe</span>
+        <span id="durationTag" class="duration-tag">25m</span>
+      </div>
+    </main>
+
+    <!-- Primary controls -->
+    <section class="controls">
+      <button id="toggleBtn" class="btn btn-primary" type="button" title="Start / Pause / Resume (Spasi)">
+        Start
+      </button>
+      <div class="btn-row">
+        <button id="prevBtn" class="btn btn-sm btn-ghost" type="button" title="Host sebelumnya (Alt+Left)">Prev</button>
+        <button id="nextBtn" class="btn btn-sm btn-ghost" type="button" title="Skip ke host berikutnya (Alt+Right)">Next</button>
+        <button id="plus5Btn" class="btn btn-sm btn-ghost" type="button" title="Tambah 5 menit (Alt++)">+5m</button>
+        <button id="resetBtn" class="btn btn-sm btn-ghost" type="button" title="Reset waktu host aktif (Alt+R)">Reset</button>
+      </div>
+    </section>
+
+    <!-- Collapsible Queue / Log / Settings drawer -->
+    <section id="drawer" class="drawer hidden">
+      <nav class="tabs">
+        <button class="tab-btn active" type="button" data-tab="hosts">Host</button>
+        <button class="tab-btn" type="button" data-tab="log">Log</button>
+        <button class="tab-btn" type="button" data-tab="settings">Set</button>
+      </nav>
+
+      <!-- Tab: Hosts -->
+      <div id="tab-hosts" class="tab-panel">
+        <form id="addHostForm" class="add-form">
+          <input id="addHostName" class="input" type="text" placeholder="Tambah nama host..." maxlength="120" />
+          <input id="addHostMin" class="input" type="number" step="any" min="0.1" max="1440" placeholder="Min" title="Durasi khusus menit (kosong = global)" />
+          <button class="btn btn-sm" type="submit">+</button>
+        </form>
+
+        <div id="searchRow" class="search-row hidden">
+          <input id="searchHostInput" class="input" type="search" placeholder="Cari host (4 / 20 / 100+)..." />
+        </div>
+
+        <div id="hostList" class="host-list"></div>
+
+        <!-- Inline Import panel -->
+        <div id="importBox" class="import-box hidden">
+          <textarea id="importText" placeholder="Satu host per baris (contoh:&#10;Rhea&#10;Zoe | 15&#10;atau paste JSON array)"></textarea>
+          <div class="import-actions">
+            <label class="btn btn-ghost" style="cursor:pointer;">
+              Pilih File
+              <input id="importFileInput" type="file" accept=".json,.txt,.csv" hidden />
+            </label>
+            <div style="display:flex;gap:4px;">
+              <button id="importAppendBtn" class="btn btn-ghost" type="button">Append</button>
+              <button id="importReplaceBtn" class="btn" type="button">Replace</button>
+              <button id="importCancelBtn" class="btn btn-ghost" type="button">Tutup</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="queue-toolbar">
+          <button id="openImportBtn" class="btn btn-ghost" type="button">Import</button>
+          <button id="exportJsonBtn" class="btn btn-ghost" type="button">JSON</button>
+          <button id="exportTxtBtn" class="btn btn-ghost" type="button">TXT</button>
+          <button id="clearHostsBtn" class="btn btn-danger" type="button">Clear</button>
+        </div>
+      </div>
+
+      <!-- Tab: Log -->
+      <div id="tab-log" class="tab-panel hidden">
+        <div id="logList" class="log-list"></div>
+        <div class="queue-toolbar">
+          <button id="resetFirstBtn" class="btn btn-ghost" type="button">Reset ke #1</button>
+          <button id="clearLogBtn" class="btn btn-danger" type="button">Hapus Log</button>
+        </div>
+      </div>
+
+      <!-- Tab: Settings -->
+      <div id="tab-settings" class="tab-panel hidden">
+        <div class="settings-scroll">
+          <div class="setting-group">
+            <div class="setting-row">
+              <label for="defaultDurationInput">Durasi global (menit)</label>
+              <div class="setting-inline">
+                <input id="defaultDurationInput" class="input" type="number" step="any" min="0.1" max="1440" value="25" />
+                <button id="saveDurationBtn" class="btn btn-sm" type="button">Set</button>
+              </div>
+            </div>
+            <label class="toggle">
+              <input id="applyCurrentCheck" type="checkbox" checked />
+              <span>Terapkan ke host aktif (jika tanpa override)</span>
+            </label>
+          </div>
+
+          <div class="setting-group">
+            <label class="toggle">
+              <input id="alwaysOnTopToggle" type="checkbox" checked />
+              <span>Always on Top (pin pojok layar)</span>
+            </label>
+            <label class="toggle">
+              <input id="audioToggle" type="checkbox" />
+              <span>Bunyi chime opsional (default OFF — studio-safe)</span>
+            </label>
+            <label class="toggle">
+              <input id="toastToggle" type="checkbox" />
+              <span>Notifikasi Windows Toast opsional</span>
+            </label>
+            <div class="setting-row">
+              <label for="flashSecInput">Durasi flash visual (detik)</label>
+              <div class="setting-inline">
+                <input id="flashSecInput" class="input" type="number" min="1" max="15" step="1" value="4" />
+                <button id="testAlertBtn" class="btn btn-sm btn-ghost" type="button">Tes Alert</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-row">
+              <span>File Persistence Lokal</span>
+              <span id="sidecarModeBadge" class="duration-tag">init...</span>
+            </div>
+            <div id="dataFilePath" class="path-box">-</div>
+            <button id="resetDefaultsBtn" class="btn btn-sm btn-danger" type="button">Reset Default (Rhea, Zoe, Luna, Freya)</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer status bar -->
+    <footer class="footer">
+      <span id="footerStatus" class="footer-msg">Memuat state...</span>
+      <span id="footerSaved">v1.0</span>
+    </footer>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

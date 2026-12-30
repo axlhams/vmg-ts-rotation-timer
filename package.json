@@ -1,0 +1,22 @@
+{
+  "name": "vmg-ts-rotation-timer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "VMG TS Rotation Timer - Lightweight Windows round-robin host timer built with Tauri v2 + Node.js sidecar",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "build:sidecar": "powershell -ExecutionPolicy Bypass -File scripts/build-sidecar.ps1",
+    "test:sidecar": "node sidecar/test.cjs",
+    "sidecar": "node sidecar/index.cjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-notification": "^2.8.1",
+    "@tauri-apps/plugin-shell": "^2.6.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}

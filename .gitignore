@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Tauri / Rust build output
+src-tauri/target/
+src-tauri/gen/
+
+# Built sidecar binaries & Node SEA artifacts
+src-tauri/binaries/*.exe
+src-tauri/binaries/vmg-sidecar-*
+sidecar/sea-prep.blob
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+
+# Local runtime state (if tested locally with --data-dir)
+.local-data/
