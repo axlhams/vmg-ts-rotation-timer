@@ -6,16 +6,22 @@ on:
       - 'v*'
   workflow_dispatch:
 
-concurrency:
-  group: windows-build-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: write
 
 jobs:
+  test-unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run sidecar unit tests (Linux)
+        run: npm run test:sidecar
+
   build-windows:
-    runs-on: windows-2022
+    runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -86,7 +92,6 @@ jobs:
             throw "Unexpected persisted state: $($state | ConvertTo-Json -Compress)"
           }
 
-          # Restart smoke check: verify state reloads from disk cleanly.
           $reloadOut = ('{"id":5,"cmd":"get_state","payload":{}}' + "`n") | & $exe --data-dir $tmpDir
           $reloadObj = ($reloadOut | Where-Object { $_.Trim() -ne "" } | Select-Object -First 1) | ConvertFrom-Json
           if (-not $reloadObj.ok -or $reloadObj.data.state.hosts.Count -ne 5 -or -not $reloadObj.data.state.running) {
